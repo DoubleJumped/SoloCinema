@@ -201,6 +201,61 @@ class ImaxRequestRetryTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 2)
 
 
+class ImaxCalendarOutageTests(unittest.TestCase):
+    """The 2026-10-15 outage: listing up, every Calendar.aspx a 500."""
+
+    def setUp(self) -> None:
+        self.listing = (FIXTURES / "imax_listing.html").read_text(encoding="utf-8")
+        self.calendar = (FIXTURES / "imax_calendar_all.html").read_text(encoding="utf-8")
+        self.items = parse_imax_items(self.listing)
+        self.assertGreater(len(self.items), 1)
+
+    def _discover(self, calendar_for):
+        delays_seen = []
+
+        def fake_open(url, delays=()):
+            if "Calendar.aspx" not in url:
+                return self.listing
+            delays_seen.append(delays)
+            return calendar_for(url)
+
+        with patch.object(imax_module, "_open_text", side_effect=fake_open):
+            result = imax_module._discover_imax_showings()
+        return result, delays_seen
+
+    def test_server_errors_skip_the_film_instead_of_raising(self) -> None:
+        def calendar_for(url):
+            raise _http_error(500)
+
+        (showings, unavailable), delays_seen = self._discover(calendar_for)
+
+        self.assertEqual(showings, [])
+        self.assertEqual(unavailable, [item.title for item in self.items])
+        # Only the first calendar outwaits retries; the rest get one attempt.
+        self.assertEqual(delays_seen[0], imax_module.DISCOVERY_RETRY_DELAYS_SECONDS)
+        self.assertTrue(all(delays == () for delays in delays_seen[1:]))
+
+    def test_other_films_still_collect_when_one_calendar_errors(self) -> None:
+        first = self.items[0].item_id
+
+        def calendar_for(url):
+            if f"item={first}&" in url:
+                raise _http_error(503)
+            return self.calendar
+
+        (showings, unavailable), _ = self._discover(calendar_for)
+
+        self.assertEqual(unavailable, [self.items[0].title])
+        self.assertTrue(showings)
+
+    def test_client_errors_still_raise(self) -> None:
+        def calendar_for(url):
+            raise _http_error(404)
+
+        with self.assertRaises(HTTPError):
+            self._discover(calendar_for)
+
+
 class ImaxSeatsKeyRediscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

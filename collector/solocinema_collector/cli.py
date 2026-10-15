@@ -369,7 +369,11 @@ def main(argv: list[str] | None = None) -> int:
         # every probe fail reports status "failed" without raising. Fail the
         # job for those too, or the breakage only shows as a thinning board.
         for chain, summary in output.items():
-            if summary["status"] == "failed" and chain not in errors:
+            calendar_down = summary.get("calendar_unavailable")
+            # With every IMAX calendar down there was nothing to collect, so
+            # the empty run is the Science Centre's outage, warned on below.
+            outage_only = calendar_down and summary["discovered"] == 0
+            if summary["status"] == "failed" and chain not in errors and not outage_only:
                 errors[chain] = (
                     f"status failed: discovered {summary['discovered']}, "
                     f"failed {summary['failed']} of {summary['checked']}"
@@ -394,6 +398,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     "::warning::Atom Tickets is serving a Cloudflare challenge; "
                     "Landmark showtimes were collected without seat counts.",
+                    file=sys.stderr,
+                )
+            if calendar_down:
+                # The Science Centre's ticketing server erroring, not a bug
+                # here; the board keeps the showtimes it already has.
+                print(
+                    "::warning::The Science Centre's IMAX calendar is returning "
+                    f"server errors; skipped {len(calendar_down)} film(s): "
+                    f"{', '.join(calendar_down)}.",
                     file=sys.stderr,
                 )
         # Trim snapshot history for finished showings, keeping each showing's

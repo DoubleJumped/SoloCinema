@@ -22,7 +22,7 @@ import html as html_module
 import json
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.error import HTTPError
@@ -123,24 +123,53 @@ class ImaxCollectionSummary:
     failed: int
     database_url: str
     status: str
+    # Films whose calendar the Science Centre's server errored on, so this run
+    # couldn't refresh their showtimes. run-all warns on it rather than failing.
+    calendar_unavailable: list[str] = field(default_factory=list)
 
 
 def discover_imax_showings(tag_id: str = KRAMER_TAG_ID) -> list[ImaxShowing]:
+    showings, _ = _discover_imax_showings(tag_id)
+    return showings
+
+
+def _discover_imax_showings(
+    tag_id: str = KRAMER_TAG_ID,
+) -> tuple[list[ImaxShowing], list[str]]:
+    """Return the showings found and the titles whose calendar was down.
+
+    On 2026-10-15 the Vantix server started answering every Calendar.aspx (and
+    its own DateSelection.aspx "View Calendar" page) with an ASP.NET runtime
+    error while the listing page stayed up. A 5xx that outlasts the retries is
+    their outage, not ours, so that film is skipped for the run instead of
+    failing the chain. Anything else, including the listing itself failing,
+    still raises.
+    """
     listing = _open_text(
         f"{IMAX_TICKETS_BASE}/default.aspx?tagid={tag_id}",
         delays=DISCOVERY_RETRY_DELAYS_SECONDS,
     )
     showings: list[ImaxShowing] = []
+    unavailable: list[str] = []
     for item in parse_imax_items(listing):
-        calendar = _open_text(
-            f"{IMAX_TICKETS_BASE}/atms/uc/services/Calendar.aspx?item={item.item_id}&v=All",
-            delays=DISCOVERY_RETRY_DELAYS_SECONDS,
-        )
+        try:
+            calendar = _open_text(
+                f"{IMAX_TICKETS_BASE}/atms/uc/services/Calendar.aspx?item={item.item_id}&v=All",
+                # Once one calendar has outlasted its retries the server is
+                # most likely down, so the rest get a single attempt each.
+                delays=() if unavailable else DISCOVERY_RETRY_DELAYS_SECONDS,
+            )
+        except HTTPError as error:
+            if error.code < 500:
+                raise
+            unavailable.append(item.title)
+            continue
         showings.extend(parse_imax_calendar(calendar, item))
     deduped: dict[str, ImaxShowing] = {}
     for showing in showings:
         deduped.setdefault(showing.source_id, showing)
-    return sorted(deduped.values(), key=lambda item: (item.starts_at, item.movie_title))
+    ordered = sorted(deduped.values(), key=lambda item: (item.starts_at, item.movie_title))
+    return ordered, unavailable
 
 
 def parse_imax_items(html: str) -> list[ImaxItem]:
@@ -278,20 +307,21 @@ def run_imax_collection(
     repository = repository_from_url(database_url)
     repository.init_schema()
     try:
-        showings = discover_imax_showings()
+        showings, unavailable = _discover_imax_showings()
     except Exception:
         record_failed_run(repository, "Other")
         raise
     if max_showings is not None:
         showings = showings[:max_showings]
 
-    return write_imax_showings(
+    summary = write_imax_showings(
         repository,
         showings,
         database_url=database_url,
         probe_seats=probe_seats,
         probe_days=probe_days,
     )
+    return replace(summary, calendar_unavailable=unavailable)
 
 
 def write_imax_showings(

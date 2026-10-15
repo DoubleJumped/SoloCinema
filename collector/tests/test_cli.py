@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +22,7 @@ class _Summary:
     status: str
     errors: list[str] = field(default_factory=list)
     probe_blocked: bool = False
+    calendar_unavailable: list[str] = field(default_factory=list)
 
 
 def _summary(
@@ -113,6 +114,35 @@ class RunAllTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("errors", output)
         self.assertIn("::warning::Atom Tickets", stderr.getvalue())
+
+    def test_imax_calendar_outage_warns_without_failing(self) -> None:
+        def down(**_):
+            return replace(
+                _summary("failed", discovered=0),
+                calendar_unavailable=["Stormbound", "Digger"],
+            )
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            code, output = self._run_all(lambda **_: _summary(), lambda **_: _summary(), down)
+
+        self.assertEqual(code, 0)
+        self.assertNotIn("errors", output)
+        self.assertIn("::warning::The Science Centre's IMAX calendar", stderr.getvalue())
+        self.assertIn("Stormbound, Digger", stderr.getvalue())
+
+    def test_failed_probes_still_fail_during_a_partial_calendar_outage(self) -> None:
+        def flaky(**_):
+            return replace(
+                _summary("failed", discovered=5, failed=5),
+                calendar_unavailable=["Stormbound"],
+            )
+
+        with redirect_stderr(io.StringIO()):
+            code, output = self._run_all(lambda **_: _summary(), lambda **_: _summary(), flaky)
+
+        self.assertEqual(code, 1)
+        self.assertIn("imax", output["errors"])
 
     def test_chains_limits_the_run_to_the_named_chains(self) -> None:
         def must_not_run(**_):
