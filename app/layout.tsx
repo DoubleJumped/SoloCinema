@@ -1,6 +1,7 @@
 import { Analytics } from "@vercel/analytics/next";
 import { IBM_Plex_Mono, Oswald } from "next/font/google";
 import "./globals.css";
+import { PageViewBeacon } from "./page-view-beacon";
 
 const oswald = Oswald({
   subsets: ["latin"],
@@ -29,6 +30,7 @@ export default function RootLayout({
       <body>
         {children}
         <Analytics />
+        <PageViewBeacon />
       </body>
     </html>
   );
