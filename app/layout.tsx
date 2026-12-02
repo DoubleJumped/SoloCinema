@@ -1,3 +1,4 @@
+import { Analytics } from "@vercel/analytics/next";
 import { IBM_Plex_Mono, Oswald } from "next/font/google";
 import "./globals.css";
 
@@ -25,7 +26,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${oswald.variable} ${plexMono.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <Analytics />
+      </body>
     </html>
   );
 }
