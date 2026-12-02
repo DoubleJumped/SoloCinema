@@ -41,6 +41,8 @@ Start with the first three. They need no schema change. The last two need a migr
 
 ## Phase 2: history
 
+- Usage history already exists: `page_view_daily` (migration 0007, 2026-12-02) keeps daily views and visitors for SoloCinema and gwatson.ca. Use it for the README's usage line, and maybe a `usage` tool.
+
 - Migration 0007: a `screening_daily_rollup` table (date, theatre, film, start time, final inferred seats taken, peak) filled by the collector before pruning, plus a definer-rights view that anon can read.
 - Then `occupancy_history` (same-day snapshots, before pruning) and `quiet_patterns` (the rollup).
 - Check Supabase free-tier storage first. One rollup row per screening per day is small.

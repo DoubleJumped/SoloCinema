@@ -102,3 +102,21 @@ Copy `.env.example` to `.env.local` for the app, or `.env` for the collector.
    `CINEPLEX_SUBSCRIPTION_KEY` as GitHub Actions secrets for `collect.yml`.
 4. Apply the migrations in `supabase/migrations/`, including 0006, which
    schedules the collector from pg_cron (it needs a GitHub token in Vault).
+
+## Page view counter
+
+Vercel Web Analytics on Hobby keeps 30 days, so SoloCinema also keeps its own
+daily totals forever, for itself and for gwatson.ca. Each page sends one
+beacon to `/api/pv` (`app/page-view-beacon.tsx`, and an inline script in the
+gwatson.ca layout), which calls `record_page_view()` from migration 0007. The
+site comes from the request's Origin, bots are dropped, and no IPs, user
+agents or cookies are stored. `visitors` counts a browser's first view of the
+day (a localStorage flag), so it's approximate.
+
+Read the counts in the Supabase SQL editor (anon can't read the table):
+
+```sql
+select date_trunc('week', day)::date as week, site,
+       sum(views) as views, sum(visitors) as visitors
+from page_view_daily group by 1, 2 order by 1 desc, 2;
+```
