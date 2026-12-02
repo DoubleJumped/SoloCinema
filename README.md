@@ -2,7 +2,8 @@
 
 Find the emptiest movie screenings in Regina.
 
-SoloCinema tracks showtimes at Cineplex and Landmark theatres, infers how many
+SoloCinema tracks showtimes at Regina's Cineplex, Landmark and Kramer IMAX
+theatres, infers how many
 seats are taken from each showing's public seat map, and lists everything on a
 split-flap departures board sorted so the quietest screenings come first.
 
@@ -13,14 +14,17 @@ split-flap departures board sorted so the quietest screenings come first.
 - **Web app** — a Next.js page (`app/solocinema/`) hosted on Vercel. It reads
   screenings from Supabase, and falls back to bundled sample data when no
   database is configured.
-- **Collector** — a Python CLI (`collector/`) that runs as a Render cron job
-  every 15 minutes during movie hours. It discovers showtimes, counts seats
-  from public seat maps, and writes snapshots to Supabase.
+- **Collector** — a Python CLI (`collector/`) that runs as a GitHub Actions
+  workflow (`.github/workflows/collect.yml`) every 15 minutes during movie
+  hours. Supabase pg_cron dispatches it, because GitHub's own schedule dropped
+  most runs (`supabase/migrations/0006_dispatch_collector_from_pg_cron.sql`).
+  It discovers showtimes, counts seats from public seat maps, and writes
+  snapshots to Supabase.
 - **Database** — Supabase Postgres (`supabase/schema.sql`). The browser reads
   through a public view with the anon key; only the collector writes, using
   the service-role key.
 
-Seat data comes from two sources:
+Seat data comes from three sources:
 
 - **Landmark** — showtimes and reserved-seat maps via Atom Tickets, Landmark's
   official ticketing partner. Atom serves separate seat-map fragments per price
@@ -85,7 +89,7 @@ Copy `.env.example` to `.env.local` for the app, or `.env` for the collector.
 | --- | --- | --- |
 | `SUPABASE_URL` | app + collector | Supabase project URL |
 | `SUPABASE_ANON_KEY` | app | read-only browser key |
-| `SUPABASE_SERVICE_ROLE_KEY` | collector | write access — Render only, never the browser |
+| `SUPABASE_SERVICE_ROLE_KEY` | collector | write access — GitHub Actions secret only, never the browser |
 | `CINEPLEX_SUBSCRIPTION_KEY` | collector | Cineplex's public web-client API key |
 | `IMAX_SEATS_API_KEY` | collector | optional override; normally self-discovered from the public ticketing page |
 | `DATABASE_URL` | collector | e.g. `sqlite:///tmp/solocinema.sqlite` for local runs |
@@ -94,5 +98,7 @@ Copy `.env.example` to `.env.local` for the app, or `.env` for the collector.
 
 1. Create a Supabase project and run `supabase/schema.sql` in the SQL editor.
 2. Deploy the app to Vercel with `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
-3. Create the Render cron job from `render.yaml` and set `SUPABASE_URL` and
-   `SUPABASE_SERVICE_ROLE_KEY` in its environment.
+3. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and
+   `CINEPLEX_SUBSCRIPTION_KEY` as GitHub Actions secrets for `collect.yml`.
+4. Apply the migrations in `supabase/migrations/`, including 0006, which
+   schedules the collector from pg_cron (it needs a GitHub token in Vault).
