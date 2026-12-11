@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 from .http_retry import (
     DISCOVERY_RETRY_DELAYS_SECONDS,
     RETRY_DELAYS_SECONDS,
+    TRANSIENT_ERRORS,
     RetryBudget,
     open_with_retry,
 )
@@ -126,6 +127,13 @@ class ImaxCollectionSummary:
     # Films whose calendar the Science Centre's server errored on, so this run
     # couldn't refresh their showtimes. run-all warns on it rather than failing.
     calendar_unavailable: list[str] = field(default_factory=list)
+    # The listing page itself was down (timed out or 5xx), so nothing was
+    # discovered this run. Also an outage to warn on, not a failure.
+    listing_unavailable: bool = False
+    # In-window showings whose seat map the ticketclick seats API couldn't
+    # serve (5xx or no response). They fall back to the calendar's remaining
+    # count, so the board still moves, at low confidence.
+    seat_map_unavailable: int = 0
 
 
 def discover_imax_showings(tag_id: str = KRAMER_TAG_ID) -> list[ImaxShowing]:
@@ -142,8 +150,10 @@ def _discover_imax_showings(
     its own DateSelection.aspx "View Calendar" page) with an ASP.NET runtime
     error while the listing page stayed up. A 5xx that outlasts the retries is
     their outage, not ours, so that film is skipped for the run instead of
-    failing the chain. Anything else, including the listing itself failing,
-    still raises.
+    failing the chain. On 2026-12-09 the whole box stopped answering for two
+    hours, so a calendar that times out is skipped the same way. A 4xx, or a
+    listing page that fails, still raises; run_imax_collection decides
+    whether a listing failure is an outage.
     """
     listing = _open_text(
         f"{IMAX_TICKETS_BASE}/default.aspx?tagid={tag_id}",
@@ -159,8 +169,8 @@ def _discover_imax_showings(
                 # most likely down, so the rest get a single attempt each.
                 delays=() if unavailable else DISCOVERY_RETRY_DELAYS_SECONDS,
             )
-        except HTTPError as error:
-            if error.code < 500:
+        except Exception as error:
+            if not is_server_outage(error):
                 raise
             unavailable.append(item.title)
             continue
@@ -308,9 +318,20 @@ def run_imax_collection(
     repository.init_schema()
     try:
         showings, unavailable = _discover_imax_showings()
-    except Exception:
+    except Exception as error:
         record_failed_run(repository, "Other")
-        raise
+        if not is_server_outage(error):
+            raise
+        # The Science Centre's server is down, not a bug here. The board keeps
+        # the showtimes and counts it already has; run-all warns.
+        return ImaxCollectionSummary(
+            discovered=0,
+            checked=0,
+            failed=0,
+            database_url=database_url,
+            status="failed",
+            listing_unavailable=True,
+        )
     if max_showings is not None:
         showings = showings[:max_showings]
 
@@ -338,6 +359,10 @@ def write_imax_showings(
     probed = 0
     api_key: str | None = None
     key_rediscovered = False
+    # Set on the first seat-map outage; the rest of the run skips straight to
+    # the calendar count instead of waiting out retries on every showing.
+    seats_api_down = False
+    seat_map_unavailable = 0
     now = now or datetime.now(UTC)
 
     try:
@@ -366,12 +391,19 @@ def write_imax_showings(
                 # probing (validation mode) every showing keeps its
                 # calendar-derived remaining-seats snapshot.
                 parsed = None
-                if probe_seats and _within_probe_window(showing, now, probe_days):
+                if (
+                    probe_seats
+                    and seats_api_down
+                    and _within_probe_window(showing, now, probe_days)
+                ):
+                    seat_map_unavailable += 1
+                    parsed = result_from_remaining(showing.remaining)
+                elif probe_seats and _within_probe_window(showing, now, probe_days):
                     probed += 1
                     if api_key is None:
                         api_key = resolve_seats_api_key(showing.schedule_id)
                     try:
-                        parsed = probe_imax_seat_map(showing.schedule_id, api_key)
+                        parsed = _probe_or_none_on_outage(showing.schedule_id, api_key)
                     except HTTPError as error:
                         # A rotated org key rejects every remaining probe in
                         # the run, and the key we hold may be the stale
@@ -389,8 +421,15 @@ def write_imax_showings(
                         if refreshed is None or refreshed == api_key:
                             raise
                         api_key = refreshed
-                        parsed = probe_imax_seat_map(showing.schedule_id, api_key)
-                    if parsed is None:
+                        parsed = _probe_or_none_on_outage(showing.schedule_id, api_key)
+                    if parsed is _SEATS_API_DOWN:
+                        # 2026-12-10: the seats API answered 503 for an hour
+                        # while the calendar kept working. Its remaining count
+                        # is coarser but current, so use that over failing.
+                        seats_api_down = True
+                        seat_map_unavailable += 1
+                        parsed = result_from_remaining(showing.remaining)
+                    elif parsed is None:
                         parsed = result_from_remaining(showing.remaining)
                 elif not probe_seats:
                     parsed = result_from_remaining(showing.remaining)
@@ -408,6 +447,7 @@ def write_imax_showings(
             failed=failed,
             database_url=database_url,
             status=status,
+            seat_map_unavailable=seat_map_unavailable,
         )
     except Exception:
         repository.finish_run(run_id, "failed", count_checked=checked, count_failed=max(failed, 1))
@@ -476,6 +516,29 @@ def _unknown_result(message: str) -> SeatParseResult:
         confidence="low",
         error_message=message,
     )
+
+
+# Sentinel from _probe_or_none_on_outage: the seats API is down, as opposed to
+# None, which means the showing is general admission.
+_SEATS_API_DOWN: Any = object()
+
+
+def is_server_outage(error: Exception) -> bool:
+    """True for errors that mean the remote server is down or unreachable (a
+    5xx, a timeout, a dropped connection) once retries are spent. A 4xx is an
+    answer, so it's not an outage: it points at a bug or a rotated key."""
+    if isinstance(error, HTTPError):
+        return error.code >= 500
+    return isinstance(error, TRANSIENT_ERRORS)
+
+
+def _probe_or_none_on_outage(schedule_id: str, api_key: str) -> Any:
+    try:
+        return probe_imax_seat_map(schedule_id, api_key)
+    except Exception as error:
+        if is_server_outage(error):
+            return _SEATS_API_DOWN
+        raise
 
 
 def _run_status(checked: int, failed: int, probed: int = 0) -> str:

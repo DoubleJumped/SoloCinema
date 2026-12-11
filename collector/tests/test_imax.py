@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime
 from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from collector.solocinema_collector import http_retry
 from collector.solocinema_collector import imax as imax_module
@@ -255,6 +256,37 @@ class ImaxCalendarOutageTests(unittest.TestCase):
         with self.assertRaises(HTTPError):
             self._discover(calendar_for)
 
+    def test_calendar_timeouts_skip_the_film_too(self) -> None:
+        """The 2026-12-09 outage: the server stopped answering at all."""
+        def calendar_for(url):
+            raise URLError(TimeoutError("timed out"))
+
+        (showings, unavailable), _ = self._discover(calendar_for)
+
+        self.assertEqual(showings, [])
+        self.assertEqual(unavailable, [item.title for item in self.items])
+
+    def test_unreachable_listing_reports_an_outage_instead_of_raising(self) -> None:
+        with patch.object(
+            imax_module, "_discover_imax_showings", side_effect=URLError("timed out")
+        ), patch.object(imax_module, "repository_from_url") as repo_from_url, patch.object(
+            imax_module, "record_failed_run"
+        ) as record_failed:
+            summary = imax_module.run_imax_collection("sqlite:///unused.sqlite")
+
+        self.assertTrue(summary.listing_unavailable)
+        self.assertEqual(summary.discovered, 0)
+        record_failed.assert_called_once_with(repo_from_url.return_value, "Other")
+
+    def test_listing_client_error_still_raises(self) -> None:
+        with patch.object(
+            imax_module, "_discover_imax_showings", side_effect=_http_error(404)
+        ), patch.object(imax_module, "repository_from_url"), patch.object(
+            imax_module, "record_failed_run"
+        ):
+            with self.assertRaises(HTTPError):
+                imax_module.run_imax_collection("sqlite:///unused.sqlite")
+
 
 class ImaxSeatsKeyRediscoveryTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -333,10 +365,43 @@ class ImaxSeatsKeyRediscoveryTests(unittest.TestCase):
         ), patch.object(
             imax_module, "discover_seats_api_key", return_value="key-fresh"
         ) as discover:
+            self._write([_imax_showing()])
+
+        discover.assert_not_called()
+
+    def test_seats_api_outage_falls_back_to_the_calendar_count(self) -> None:
+        """The 2026-12-10 outage: seats API 503 on every probe, calendar up."""
+        with patch.object(
+            imax_module, "probe_imax_seat_map", side_effect=_http_error(503)
+        ) as probe, patch.object(
+            imax_module, "resolve_seats_api_key", return_value="key-stale"
+        ):
+            summary = self._write(
+                [
+                    replace(_imax_showing(str(n)), starts_at=datetime(2026, 7, 20, 17 + n, tzinfo=UTC))
+                    for n in (1, 2, 3)
+                ]
+            )
+
+        self.assertEqual(summary.failed, 0)
+        self.assertEqual(summary.status, "success")
+        self.assertEqual(summary.seat_map_unavailable, 3)
+        # Once it's down, the rest of the run doesn't wait on it again.
+        self.assertEqual(probe.call_count, 1)
+        with self.repository.connect() as connection:
+            snapshot = connection.execute(
+                "select available_seats, confidence from seat_snapshots limit 1"
+            ).fetchone()
+        self.assertEqual(tuple(snapshot), (145, "low"))
+
+    def test_seats_api_timeout_also_falls_back(self) -> None:
+        with patch.object(
+            imax_module, "probe_imax_seat_map", side_effect=TimeoutError("timed out")
+        ), patch.object(imax_module, "resolve_seats_api_key", return_value="key-stale"):
             summary = self._write([_imax_showing()])
 
-        self.assertEqual(summary.failed, 1)
-        discover.assert_not_called()
+        self.assertEqual(summary.failed, 0)
+        self.assertEqual(summary.seat_map_unavailable, 1)
 
 
 if __name__ == "__main__":

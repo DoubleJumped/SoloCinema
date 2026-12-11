@@ -370,9 +370,13 @@ def main(argv: list[str] | None = None) -> int:
         # job for those too, or the breakage only shows as a thinning board.
         for chain, summary in output.items():
             calendar_down = summary.get("calendar_unavailable")
-            # With every IMAX calendar down there was nothing to collect, so
-            # the empty run is the Science Centre's outage, warned on below.
-            outage_only = calendar_down and summary["discovered"] == 0
+            listing_down = summary.get("listing_unavailable")
+            # With the IMAX listing or every calendar down there was nothing
+            # to collect, so the empty run is the Science Centre's outage,
+            # warned on below.
+            outage_only = listing_down or (
+                calendar_down and summary["discovered"] == 0
+            )
             if summary["status"] == "failed" and chain not in errors and not outage_only:
                 errors[chain] = (
                     f"status failed: discovered {summary['discovered']}, "
@@ -398,6 +402,21 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     "::warning::Atom Tickets is serving a Cloudflare challenge; "
                     "Landmark showtimes were collected without seat counts.",
+                    file=sys.stderr,
+                )
+            if listing_down:
+                print(
+                    "::warning::The Science Centre's IMAX ticketing site is not "
+                    "responding; IMAX was skipped this run.",
+                    file=sys.stderr,
+                )
+            if summary.get("seat_map_unavailable"):
+                # The seats API down while the calendar still works: those
+                # showings got the calendar's remaining count instead.
+                print(
+                    "::warning::The IMAX seat-map API is returning server errors; "
+                    f"{summary['seat_map_unavailable']} showing(s) used the "
+                    "calendar's remaining count instead.",
                     file=sys.stderr,
                 )
             if calendar_down:

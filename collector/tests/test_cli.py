@@ -23,6 +23,8 @@ class _Summary:
     errors: list[str] = field(default_factory=list)
     probe_blocked: bool = False
     calendar_unavailable: list[str] = field(default_factory=list)
+    listing_unavailable: bool = False
+    seat_map_unavailable: int = 0
 
 
 def _summary(
@@ -130,6 +132,27 @@ class RunAllTests(unittest.TestCase):
         self.assertNotIn("errors", output)
         self.assertIn("::warning::The Science Centre's IMAX calendar", stderr.getvalue())
         self.assertIn("Stormbound, Digger", stderr.getvalue())
+
+    def test_imax_site_down_warns_without_failing(self) -> None:
+        down = lambda **_: replace(_summary("failed", discovered=0), listing_unavailable=True)
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            code, output = self._run_all(lambda **_: _summary(), lambda **_: _summary(), down)
+
+        self.assertEqual(code, 0)
+        self.assertNotIn("errors", output)
+        self.assertIn("IMAX ticketing site is not responding", stderr.getvalue())
+
+    def test_imax_seat_map_outage_warns_without_failing(self) -> None:
+        fallback = lambda **_: replace(_summary(), seat_map_unavailable=18)
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            code, output = self._run_all(lambda **_: _summary(), lambda **_: _summary(), fallback)
+
+        self.assertEqual(code, 0)
+        self.assertIn("18 showing(s) used the calendar", stderr.getvalue())
 
     def test_failed_probes_still_fail_during_a_partial_calendar_outage(self) -> None:
         def flaky(**_):
