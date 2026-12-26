@@ -68,6 +68,23 @@ export function filterScreenings(
   return options.showAll ? [...screenings] : screenings.filter(isUnderFive);
 }
 
+/**
+ * Chains whose showings the under-5 view hides because their seat source is
+ * down ("unavailable"), not because seats have sold. Showings that simply
+ * haven't been checked yet are "unknown" and don't count.
+ */
+export function chainsWithoutSeatCounts(
+  screenings: readonly ScreeningView[]
+): ScreeningView["chain"][] {
+  const down = new Set<ScreeningView["chain"]>();
+  for (const screening of screenings) {
+    if (screening.seatStatus === "unavailable") {
+      down.add(screening.chain);
+    }
+  }
+  return [...down].sort();
+}
+
 export function getNewestCheck(screenings: readonly ScreeningView[]) {
   let newest: string | null = null;
   for (const screening of screenings) {

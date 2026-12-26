@@ -5,6 +5,7 @@ import {
   parseScreeningFilters
 } from "@/lib/solocinema/filters";
 import {
+  chainsWithoutSeatCounts,
   filterScreenings,
   getNewestCheck,
   isUnderFive,
@@ -42,6 +43,9 @@ export default async function SoloCinemaPage({ searchParams }: PageProps) {
     under: visible.filter(isUnderFive).length,
     total: visible.length
   };
+  // The under-5 view drops showings with no seat count, so say which chains
+  // are missing for that reason instead of letting them silently vanish.
+  const uncounted = showAll ? [] : chainsWithoutSeatCounts(filtered);
   const newestCheck = getNewestCheck(screenings);
   const updatedLabel = unavailable
     ? "Data unavailable"
@@ -59,6 +63,7 @@ export default async function SoloCinemaPage({ searchParams }: PageProps) {
         updatedLabel={updatedLabel}
         counts={counts}
         unavailable={unavailable}
+        uncounted={uncounted}
       >
         <FilterRail
           filters={filters}

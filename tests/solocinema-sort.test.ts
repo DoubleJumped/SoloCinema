@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  chainsWithoutSeatCounts,
   filterScreenings,
   getScreeningSummary,
   isStale,
@@ -128,5 +129,18 @@ test("summary counts unknown and stale screenings", () => {
   assert.equal(
     isStale(screening("fresh", { lastCheckedAt: "2026-06-03T23:00:00.000Z" }), now),
     false
+  );
+});
+
+test("chainsWithoutSeatCounts names chains whose seat source is down", () => {
+  const down = { seatStatus: "unavailable", inferredOccupied: null } as const;
+  assert.deepEqual(
+    chainsWithoutSeatCounts([
+      screening("a", down),
+      screening("b", down),
+      screening("c", { chain: "Cineplex" }),
+      screening("d", { chain: "IMAX", seatStatus: "unknown", inferredOccupied: null })
+    ]),
+    ["Landmark"]
   );
 });

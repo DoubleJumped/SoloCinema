@@ -22,6 +22,8 @@ type FlapBoardProps = {
   // Supabase couldn't be reached, so the board is empty for that reason
   // rather than because the filters exclude everything.
   unavailable?: boolean;
+  // Chains hidden from the under-5 view because their seat counts are down.
+  uncounted?: string[];
   children?: ReactNode;
 };
 
@@ -78,6 +80,7 @@ export function FlapBoard({
   updatedLabel,
   counts,
   unavailable = false,
+  uncounted = [],
   children
 }: FlapBoardProps) {
   const router = useRouter();
@@ -306,6 +309,12 @@ export function FlapBoard({
       {children}
 
       <section className="board" aria-label="Screenings board">
+        {uncounted.length > 0 ? (
+          <div className="board-empty" role="status">
+            {uncounted.join(" and ")} seat counts are unavailable right now.
+            Turn <b>Under 5 Seats Sold</b> off to see those showtimes
+          </div>
+        ) : null}
         <div className="board-head grid-cols" aria-hidden="true">
           <div className="hlabel">Time</div>
           <div className="hlabel">Date</div>
@@ -360,7 +369,7 @@ export function FlapBoard({
             Showtimes are unavailable right now — <b>check back in a few minutes</b>
           </div>
         ) : null}
-        {rows.length === 0 && !unavailable ? (
+        {rows.length === 0 && !unavailable && uncounted.length === 0 ? (
           <div className="board-empty">
             No screenings match — try another date or turn{" "}
             <b>Under 5 Seats Sold</b> off
