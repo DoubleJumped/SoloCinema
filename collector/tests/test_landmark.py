@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -243,14 +243,12 @@ class LandmarkProbeFailureTests(unittest.TestCase):
             for index in range(count)
         ]
 
-    def test_challenge_stops_probing_and_marks_seats_unavailable(self) -> None:
+    def _run_counted_then_blocked(self, max_age: timedelta):
         showings = self._showings(3)
         with tempfile.TemporaryDirectory() as directory:
             database_url = f"sqlite:///{Path(directory) / 'solocinema.sqlite'}"
             repository = SQLiteRepository(database_url)
             repository.init_schema()
-            # An earlier run read real counts; the block must not leave them
-            # on the board as if they were current.
             with patch(
                 "collector.solocinema_collector.landmark._probe_showing_seats",
                 return_value=SeatParseResult(
@@ -267,7 +265,9 @@ class LandmarkProbeFailureTests(unittest.TestCase):
             with patch(
                 "collector.solocinema_collector.landmark._probe_showing_seats",
                 side_effect=AtomChallengeError("challenge"),
-            ) as probe:
+            ) as probe, patch(
+                "collector.solocinema_collector.landmark.BLOCKED_COUNT_MAX_AGE", max_age
+            ):
                 summary = write_landmark_showings(
                     repository, showings, database_url=database_url, probe_until=date(2026, 7, 6)
                 )
@@ -278,6 +278,15 @@ class LandmarkProbeFailureTests(unittest.TestCase):
         self.assertEqual(summary.status, "partial")
         self.assertEqual(summary.failed, 0)
         self.assertEqual(len(rows), 3)
+        return rows
+
+    def test_challenge_keeps_recent_counts(self) -> None:
+        rows = self._run_counted_then_blocked(timedelta(hours=6))
+        self.assertEqual({row["raw_status"] for row in rows}, {"available"})
+        self.assertEqual({row["inferred_occupied"] for row in rows}, {4})
+
+    def test_challenge_drops_counts_past_the_age_limit(self) -> None:
+        rows = self._run_counted_then_blocked(timedelta(minutes=-1))
         self.assertEqual({row["raw_status"] for row in rows}, {"unavailable"})
         self.assertEqual({row["inferred_occupied"] for row in rows}, {None})
 

@@ -85,6 +85,36 @@ export function chainsWithoutSeatCounts(
   return [...down].sort();
 }
 
+const COUNTS_AGED_AFTER_MINUTES = 45;
+
+/**
+ * Chains whose newest seat count is several collection runs old, with the time
+ * of that count. Happens to Landmark while Atom blocks most runs: the last
+ * real counts stay up, so the board has to say how old they are.
+ */
+export function chainsWithAgedCounts(
+  screenings: readonly ScreeningView[],
+  now = new Date()
+): { chain: ScreeningView["chain"]; checkedAt: string }[] {
+  const byChain = new Map<ScreeningView["chain"], ScreeningView[]>();
+  for (const screening of screenings) {
+    if (screening.seatStatus === "available") {
+      byChain.set(screening.chain, [
+        ...(byChain.get(screening.chain) ?? []),
+        screening
+      ]);
+    }
+  }
+  return [...byChain]
+    .map(([chain, items]) => ({ chain, checkedAt: getNewestCheck(items)! }))
+    .filter(
+      ({ checkedAt }) =>
+        now.getTime() - Date.parse(checkedAt) >
+        COUNTS_AGED_AFTER_MINUTES * 60 * 1000
+    )
+    .sort((left, right) => left.chain.localeCompare(right.chain));
+}
+
 export function getNewestCheck(screenings: readonly ScreeningView[]) {
   let newest: string | null = null;
   for (const screening of screenings) {

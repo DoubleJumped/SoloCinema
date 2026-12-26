@@ -397,11 +397,11 @@ def main(argv: list[str] | None = None) -> int:
             if summary.get("probe_blocked"):
                 # Not a failure either: no retry or rerun gets past a bot
                 # challenge, and failing every 15 minutes would bury the
-                # failures that can be fixed. The board shows the affected
-                # showings without seat counts in the meantime.
+                # failures that can be fixed. The board keeps counts from
+                # recent unblocked runs and shows no count for the rest.
                 print(
                     "::warning::Atom Tickets is serving a Cloudflare challenge; "
-                    "Landmark showtimes were collected without seat counts.",
+                    "Landmark showtimes were collected without new seat counts.",
                     file=sys.stderr,
                 )
             if listing_down:

@@ -29,7 +29,9 @@ Seat data comes from three sources:
 - **Landmark** — showtimes and reserved-seat maps via Atom Tickets, Landmark's
   official ticketing partner. Atom serves separate seat-map fragments per price
   area; the parser merges them by physical seat id so a seat is never counted
-  twice.
+  twice. Atom answers most runs with a bot challenge, which the collector does
+  not try to get past. It keeps the last real count for up to 6 hours, and the
+  board says how old it is.
 - **Cineplex** — the same public showtimes and seat-layout/availability APIs
   the Cineplex website uses, in read-only preview mode.
 - **Kramer IMAX** — the Saskatchewan Science Centre's Vantix ATMS ticketing

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  chainsWithAgedCounts,
   chainsWithoutSeatCounts,
   filterScreenings,
   getScreeningSummary,
@@ -142,5 +143,21 @@ test("chainsWithoutSeatCounts names chains whose seat source is down", () => {
       screening("d", { chain: "IMAX", seatStatus: "unknown", inferredOccupied: null })
     ]),
     ["Landmark"]
+  );
+});
+
+test("chainsWithAgedCounts reports only chains whose newest count is old", () => {
+  const old = "2026-06-03T21:00:00.000Z";
+  assert.deepEqual(
+    chainsWithAgedCounts(
+      [
+        screening("a", { lastCheckedAt: old }),
+        screening("b", { seatStatus: "unavailable", inferredOccupied: null }),
+        screening("c", { chain: "Cineplex", lastCheckedAt: old }),
+        screening("d", { chain: "Cineplex" })
+      ],
+      now
+    ),
+    [{ chain: "Landmark", checkedAt: old }]
   );
 });

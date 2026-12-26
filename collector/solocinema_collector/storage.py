@@ -81,6 +81,7 @@ class Repository(Protocol):
     def finish_run(
         self, run_id: str | int, status: str, count_checked: int, count_failed: int
     ) -> None: ...
+    def counted_since(self, theater_external_id: str, since: datetime) -> set[str]: ...
     def list_screenings(self) -> list[Any]: ...
     def prune_snapshots(self, keep_after_hours: int = 6) -> int: ...
 
@@ -264,6 +265,23 @@ class SQLiteRepository:
                     run_id,
                 ),
             )
+
+    def counted_since(self, theater_external_id: str, since: datetime) -> set[str]:
+        """Source ids of the theatre's showings with a real seat count since then."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                select distinct s.source_id
+                from seat_snapshots ss
+                join showings s on s.id = ss.showing_id
+                join theaters t on t.id = s.theater_id
+                where t.external_id = ?
+                  and ss.inferred_occupied is not null
+                  and datetime(ss.checked_at) >= datetime(?)
+                """,
+                (theater_external_id, since.isoformat()),
+            )
+            return {row["source_id"] for row in rows}
 
     def list_screenings(self) -> list[sqlite3.Row]:
         with self.connect() as connection:
@@ -503,6 +521,30 @@ class SupabaseRepository:
             if deleted < batch_size:
                 break
         return total
+
+    def counted_since(self, theater_external_id: str, since: datetime) -> set[str]:
+        """Source ids of the theatre's showings with a real seat count since then."""
+        page_size = 1000  # PostgREST's row cap per response
+        found: set[str] = set()
+        offset = 0
+        while True:
+            rows = self._request(
+                "GET",
+                "seat_snapshots",
+                query={
+                    "select": "showings!inner(source_id,theaters!inner(external_id))",
+                    "showings.theaters.external_id": f"eq.{theater_external_id}",
+                    "inferred_occupied": "not.is.null",
+                    "checked_at": f"gte.{since.isoformat()}",
+                    "order": "id",
+                    "limit": str(page_size),
+                    "offset": str(offset),
+                },
+            )
+            found.update(row["showings"]["source_id"] for row in rows)
+            if len(rows) < page_size:
+                return found
+            offset += page_size
 
     def _lookup_id(self, table: str, column: str, value: str) -> str:
         rows = self._request(

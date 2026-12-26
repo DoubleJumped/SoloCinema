@@ -24,6 +24,8 @@ type FlapBoardProps = {
   unavailable?: boolean;
   // Chains hidden from the under-5 view because their seat counts are down.
   uncounted?: string[];
+  // One line per chain whose seat counts are older than the rest.
+  agedCounts?: string[];
   children?: ReactNode;
 };
 
@@ -81,6 +83,7 @@ export function FlapBoard({
   counts,
   unavailable = false,
   uncounted = [],
+  agedCounts = [],
   children
 }: FlapBoardProps) {
   const router = useRouter();
@@ -309,8 +312,14 @@ export function FlapBoard({
       {children}
 
       <section className="board" aria-label="Screenings board">
+        {agedCounts.length > 0 ? (
+          <div className="board-empty" role="status">
+            {agedCounts.join(". ")}
+          </div>
+        ) : null}
         {uncounted.length > 0 ? (
           <div className="board-empty" role="status">
+            {agedCounts.length > 0 ? "Some " : ""}
             {uncounted.join(" and ")} seat counts are unavailable right now.
             Turn <b>Under 5 Seats Sold</b> off to see those showtimes
           </div>

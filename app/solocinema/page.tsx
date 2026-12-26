@@ -5,6 +5,7 @@ import {
   parseScreeningFilters
 } from "@/lib/solocinema/filters";
 import {
+  chainsWithAgedCounts,
   chainsWithoutSeatCounts,
   filterScreenings,
   getNewestCheck,
@@ -46,6 +47,17 @@ export default async function SoloCinemaPage({ searchParams }: PageProps) {
   // The under-5 view drops showings with no seat count, so say which chains
   // are missing for that reason instead of letting them silently vanish.
   const uncounted = showAll ? [] : chainsWithoutSeatCounts(filtered);
+  // Overnight every chain's counts age because the collector is asleep, so
+  // only call out chains that have fallen behind the rest of the board.
+  const newestCount = getNewestCheck(
+    screenings.filter((screening) => screening.seatStatus === "available")
+  );
+  const agedCounts = newestCount
+    ? chainsWithAgedCounts(filtered, new Date(newestCount)).map(
+        ({ chain, checkedAt }) =>
+          `${chain} seats last counted ${formatRelativeCheck(checkedAt, now)}`
+      )
+    : [];
   const newestCheck = getNewestCheck(screenings);
   const updatedLabel = unavailable
     ? "Data unavailable"
@@ -64,6 +76,7 @@ export default async function SoloCinemaPage({ searchParams }: PageProps) {
         counts={counts}
         unavailable={unavailable}
         uncounted={uncounted}
+        agedCounts={agedCounts}
       >
         <FilterRail
           filters={filters}

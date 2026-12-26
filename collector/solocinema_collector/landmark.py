@@ -35,6 +35,11 @@ DEFAULT_PROBE_DAYS = 3
 # Stop probing once a showing has been underway this long; the last snapshot
 # before this point is the final attendance figure.
 PROBE_GRACE = timedelta(hours=3)
+# Atom challenges most runs but not all, so a real count is often followed by
+# hours of blocked runs. Keep showing that count until it is this old. Measured
+# 2026-12-26 on our own snapshots: a showing under 5 seats was still under 5 in
+# 95% of cases 1-3 hours later and 86% at 3-6 hours, then it drops off.
+BLOCKED_COUNT_MAX_AGE = timedelta(hours=6)
 REGINA_TZ = ZoneInfo("America/Regina")
 LANDMARK_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 "
@@ -278,6 +283,7 @@ def write_landmark_showings(
     failed = 0
     probed = 0
     blocked: AtomChallengeError | None = None
+    recently_counted: set[str] = set()
 
     try:
         repository.upsert_theater(LANDMARK_REGINA_THEATER)
@@ -305,17 +311,24 @@ def write_landmark_showings(
                 # screenings view reads missing snapshots as status "unknown".
                 if probe_seats and _within_probe_window(showing, probe_until, probe_after):
                     # Once Atom has challenged one probe it will challenge the
-                    # rest, so stop asking for this run. An "unavailable"
-                    # snapshot outranks the showing's last real count in the
-                    # screenings view, so the board shows no seat data rather
-                    # than a count that stopped updating when the block began.
+                    # rest, so stop asking for this run. A showing counted
+                    # within BLOCKED_COUNT_MAX_AGE keeps that count (the board
+                    # says how old it is). Past that, an "unavailable" snapshot
+                    # outranks it in the screenings view, so the board shows no
+                    # seat data rather than a number that has gone stale.
                     if blocked is None:
                         probed += 1
                         try:
                             parsed = _probe_showing_seats(showing)
                         except AtomChallengeError as error:
                             blocked = error
+                            recently_counted = repository.counted_since(
+                                LANDMARK_REGINA_EXTERNAL_ID,
+                                datetime.now(UTC) - BLOCKED_COUNT_MAX_AGE,
+                            )
                     if blocked is not None:
+                        if showing.source_id in recently_counted:
+                            continue
                         parsed = _unavailable_result(str(blocked))
                     repository.insert_snapshot(_snapshot_from_result(showing, parsed))
             except Exception as error:
