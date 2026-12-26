@@ -1,14 +1,5 @@
 const REGINA_TIME_ZONE = "America/Regina";
 
-export function formatShowtime(value: string) {
-  return new Intl.DateTimeFormat("en-CA", {
-    weekday: "short",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: REGINA_TIME_ZONE
-  }).format(new Date(value));
-}
-
 export function getReginaDay(value: string) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: REGINA_TIME_ZONE,

@@ -17,10 +17,3 @@ export type ScreeningView = {
   confidence: Confidence;
   lastCheckedAt: string;
 };
-
-export type ScreeningSummary = {
-  total: number;
-  underFive: number;
-  unknown: number;
-  stale: number;
-};

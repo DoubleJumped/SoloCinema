@@ -26,6 +26,9 @@ export type ShowingsResult = {
 };
 
 const SUPABASE_TIMEOUT_MS = 8000;
+// Supabase returns at most this many rows per request, without an error, so
+// the board has to page or its latest dates silently go missing.
+const PAGE_SIZE = 1000;
 
 export async function getSoloCinemaShowings(): Promise<ShowingsResult> {
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -36,26 +39,39 @@ export async function getSoloCinemaShowings(): Promise<ShowingsResult> {
   }
 
   try {
-    const response = await fetch(
-      `${supabaseUrl}/rest/v1/solocinema_screenings?select=*&order=starts_at.asc`,
-      {
-        headers: {
-          apikey: supabaseKey,
-          Authorization: `Bearer ${supabaseKey}`
-        },
-        // The collector only writes every 15 minutes, so serve a cached response
-        // for up to a minute instead of hitting Supabase on every page view.
-        // (An explicit revalidate overrides the page's force-dynamic default.)
-        next: { revalidate: 60 },
-        signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS)
+    const signal = AbortSignal.timeout(SUPABASE_TIMEOUT_MS);
+    // Keyed by id: cached pages can be a minute apart, so a showing dropping
+    // off the front could otherwise appear on two of them.
+    const rows = new Map<string, SupabaseScreeningRow>();
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const response = await fetch(
+        `${supabaseUrl}/rest/v1/solocinema_screenings?select=*` +
+          `&order=starts_at.asc,showing_id.asc&limit=${PAGE_SIZE}&offset=${offset}`,
+        {
+          headers: {
+            apikey: supabaseKey,
+            Authorization: `Bearer ${supabaseKey}`
+          },
+          // The collector only writes every 15 minutes, so serve a cached response
+          // for up to a minute instead of hitting Supabase on every page view.
+          // (An explicit revalidate overrides the page's force-dynamic default.)
+          next: { revalidate: 60 },
+          signal
+        }
+      );
+      if (!response.ok) {
+        console.error(`solocinema_screenings: HTTP ${response.status}`);
+        return { screenings: [], source: "unavailable" };
       }
-    );
-    if (!response.ok) {
-      console.error(`solocinema_screenings: HTTP ${response.status}`);
-      return { screenings: [], source: "unavailable" };
+      const page = (await response.json()) as SupabaseScreeningRow[];
+      for (const row of page) {
+        rows.set(row.showing_id, row);
+      }
+      if (page.length < PAGE_SIZE) {
+        break;
+      }
     }
-    const rows = (await response.json()) as SupabaseScreeningRow[];
-    return { screenings: rows.map(mapSupabaseRow), source: "live" };
+    return { screenings: [...rows.values()].map(mapSupabaseRow), source: "live" };
   } catch (error) {
     console.error("solocinema_screenings:", error);
     return { screenings: [], source: "unavailable" };
