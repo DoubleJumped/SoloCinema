@@ -5,14 +5,17 @@ import asyncio
 import json
 import os
 import sys
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .atom import ATOM_CINEPLEX_SOUTHLAND_URL, ATOM_LANDMARK_REGINA_URL
+from .common import showings_to_json, summary_to_json
+from .landmark import LANDMARK_REGINA_URL
 from .models import Movie, ScrapeRun, SeatSnapshot, Showing, Theater
 from .seat_parser import parse_dom_seats, parse_structured_seats
 from .storage import repository_from_url
-
 
 DEFAULT_DATABASE_URL = "sqlite:///tmp/solocinema.sqlite"
 
@@ -40,20 +43,20 @@ def main(argv: list[str] | None = None) -> int:
     probe.add_argument("--wait-ms", type=int, default=5000)
 
     discover_landmark = subparsers.add_parser("discover-landmark")
-    discover_landmark.add_argument("--url", default="https://as.landmarkcinemas.com/showtimes/regina")
+    discover_landmark.add_argument("--url", default=LANDMARK_REGINA_URL)
     discover_landmark.add_argument("--wait-ms", type=int, default=5000)
     discover_landmark.add_argument("--max-showings", type=int)
 
     discover_landmark_atom = subparsers.add_parser("discover-landmark-atom")
     discover_landmark_atom.add_argument(
-        "--url", default="https://www.atomtickets.com/theaters/landmark-cinemas-regina/49885"
+        "--url", default=ATOM_LANDMARK_REGINA_URL
     )
     discover_landmark_atom.add_argument("--max-showings", type=int)
 
     discover_cineplex_southland_atom = subparsers.add_parser("discover-cineplex-southland-atom")
     discover_cineplex_southland_atom.add_argument(
         "--url",
-        default="https://www.atomtickets.com/theaters/cineplex-odeon-southland-mall-cinemas/6446",
+        default=ATOM_CINEPLEX_SOUTHLAND_URL,
     )
     discover_cineplex_southland_atom.add_argument("--max-showings", type=int)
 
@@ -75,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_landmark = subparsers.add_parser("run-landmark")
     run_landmark.add_argument("--database-url", default=DEFAULT_DATABASE_URL)
-    run_landmark.add_argument("--url", default="https://as.landmarkcinemas.com/showtimes/regina")
+    run_landmark.add_argument("--url", default=LANDMARK_REGINA_URL)
     run_landmark.add_argument("--wait-ms", type=int, default=5000)
     run_landmark.add_argument("--max-showings", type=int)
     run_landmark.add_argument(
@@ -188,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         print(result_to_json(result))
         return 0
     if args.command == "discover-landmark":
-        from .landmark import discover_landmark_showings, showings_to_json
+        from .landmark import discover_landmark_showings
 
         try:
             showings = asyncio.run(
@@ -202,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "discover-landmark-atom":
         from .atom import discover_atom_showings
-        from .landmark import landmark_showing_from_atom, showings_to_json
+        from .landmark import landmark_showing_from_atom
 
         showings = [landmark_showing_from_atom(showing) for showing in discover_atom_showings(args.url)]
         if args.max_showings is not None:
@@ -211,7 +214,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "discover-cineplex-southland-atom":
         from .atom import discover_atom_showings
-        from .landmark import showings_to_json
 
         showings = discover_atom_showings(
             args.url,
@@ -226,7 +228,6 @@ def main(argv: list[str] | None = None) -> int:
         from .cineplex import (
             CINEPLEX_REGINA_THEATERS,
             discover_cineplex_showings,
-            showings_to_json,
         )
 
         showings = []
@@ -239,10 +240,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "probe-cineplex-seatmap":
         from .cineplex import (
             CINEPLEX_SUBSCRIPTION_KEY,
-            parse_cineplex_seat_responses,
             _open_json,
             _seat_availability_url,
             _seat_layout_url,
+            parse_cineplex_seat_responses,
         )
         from .playwright_probe import result_to_json
 
@@ -263,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         print(result_to_json(probe_atom_checkout_seat_map(args.url)))
         return 0
     if args.command == "run-landmark":
-        from .landmark import run_landmark_collection, summary_to_json
+        from .landmark import run_landmark_collection
 
         try:
             summary = run_landmark_collection(
@@ -280,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         print(summary_to_json(summary))
         return 0
     if args.command == "run-cineplex":
-        from .cineplex import run_cineplex_collection, summary_to_json
+        from .cineplex import run_cineplex_collection
 
         summary = run_cineplex_collection(
             database_url=args.database_url,
@@ -292,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         print(summary_to_json(summary))
         return 0
     if args.command == "discover-imax":
-        from .imax import discover_imax_showings, showings_to_json
+        from .imax import discover_imax_showings
 
         showings = discover_imax_showings()
         if args.max_showings is not None:
@@ -309,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         print(result.model_dump_json(indent=2))
         return 0
     if args.command == "run-imax":
-        from .imax import run_imax_collection, summary_to_json
+        from .imax import run_imax_collection
 
         summary = run_imax_collection(
             database_url=args.database_url,
@@ -320,135 +321,137 @@ def main(argv: list[str] | None = None) -> int:
         print(summary_to_json(summary))
         return 0
     if args.command == "run-all":
-        from dataclasses import asdict
-
-        from .cineplex import run_cineplex_collection
-        from .imax import run_imax_collection
-        from .landmark import run_landmark_collection
-
-        collectors = {
-            "landmark": lambda: run_landmark_collection(
-                database_url=args.database_url,
-                wait_ms=args.wait_ms,
-                max_showings=args.max_showings_per_chain,
-                probe_seats=not args.skip_seat_probe,
-                days_ahead=args.days_ahead,
-                probe_days=args.probe_days,
-            ),
-            "cineplex": lambda: run_cineplex_collection(
-                database_url=args.database_url,
-                max_showings=args.max_showings_per_chain,
-                probe_seats=not args.skip_seat_probe,
-                probe_days=args.probe_days,
-                days_ahead=args.days_ahead,
-            ),
-            "imax": lambda: run_imax_collection(
-                database_url=args.database_url,
-                max_showings=args.max_showings_per_chain,
-                probe_seats=not args.skip_seat_probe,
-                probe_days=args.probe_days,
-            ),
-        }
-        wanted = [name.strip() for name in args.chains.split(",") if name.strip()]
-        unknown_chains = [name for name in wanted if name not in collectors]
-        if unknown_chains:
-            parser.error(f"unknown chain(s): {', '.join(unknown_chains)}")
-
-        # One chain failing must not stop the other from collecting.
-        output: dict[str, Any] = {}
-        errors: dict[str, str] = {}
-        for chain, collect in collectors.items():
-            if wanted and chain not in wanted:
-                continue
-            try:
-                output[chain] = asdict(collect())
-            except Exception as error:
-                errors[chain] = f"{type(error).__name__}: {error}"
-        # A chain that raised is caught above, but one that quietly came back
-        # empty (a parser that no longer matches the site's markup) or had
-        # every probe fail reports status "failed" without raising. Fail the
-        # job for those too, or the breakage only shows as a thinning board.
-        for chain, summary in output.items():
-            calendar_down = summary.get("calendar_unavailable")
-            listing_down = summary.get("listing_unavailable")
-            # With the IMAX listing or every calendar down there was nothing
-            # to collect, so the empty run is the Science Centre's outage,
-            # warned on below.
-            outage_only = listing_down or (
-                calendar_down and summary["discovered"] == 0
-            )
-            if summary["status"] == "failed" and chain not in errors and not outage_only:
-                errors[chain] = (
-                    f"status failed: discovered {summary['discovered']}, "
-                    f"failed {summary['failed']} of {summary['checked']}"
-                )
-            # A theatre that failed discovery while the rest of its chain
-            # collected (Cineplex discovers each location separately).
-            if summary.get("errors") and chain not in errors:
-                errors[chain] = "; ".join(summary["errors"])
-            if summary.get("key_refreshed"):
-                # Not a failure — the run collected with a fresh key — but
-                # the stored secret is stale. Surfaces as an Actions warning.
-                print(
-                    "::warning::Cineplex rejected CINEPLEX_SUBSCRIPTION_KEY; "
-                    "this run used a fresh key from cineplex.com. Update the secret.",
-                    file=sys.stderr,
-                )
-            if summary.get("probe_blocked"):
-                # Not a failure either: no retry or rerun gets past a bot
-                # challenge, and failing every 15 minutes would bury the
-                # failures that can be fixed. The board keeps counts from
-                # recent unblocked runs and shows no count for the rest.
-                print(
-                    "::warning::Atom Tickets is serving a Cloudflare challenge; "
-                    "Landmark showtimes were collected without new seat counts.",
-                    file=sys.stderr,
-                )
-            if listing_down:
-                print(
-                    "::warning::The Science Centre's IMAX ticketing site is not "
-                    "responding; IMAX was skipped this run.",
-                    file=sys.stderr,
-                )
-            if summary.get("seat_map_unavailable"):
-                # The seats API down while the calendar still works: those
-                # showings got the calendar's remaining count instead.
-                print(
-                    "::warning::The IMAX seat-map API is returning server errors; "
-                    f"{summary['seat_map_unavailable']} showing(s) used the "
-                    "calendar's remaining count instead.",
-                    file=sys.stderr,
-                )
-            if calendar_down:
-                # The Science Centre's ticketing server erroring, not a bug
-                # here; the board keeps the showtimes it already has.
-                print(
-                    "::warning::The Science Centre's IMAX calendar is returning "
-                    f"server errors; skipped {len(calendar_down)} film(s): "
-                    f"{', '.join(calendar_down)}.",
-                    file=sys.stderr,
-                )
-        # Trim snapshot history for finished showings, keeping each showing's
-        # final seat counts (see prune_seat_snapshots in supabase/schema.sql).
-        # Pruning scans the whole snapshot table, so once an hour is plenty;
-        # a prune failure is reported but doesn't fail the run.
-        if datetime.now(UTC).minute < 15:
-            try:
-                output["pruned_snapshots"] = repository_from_url(
-                    args.database_url
-                ).prune_snapshots()
-            except Exception as error:
-                errors["prune"] = f"{type(error).__name__}: {error}"
-        if errors:
-            output["errors"] = errors
-        print(json.dumps(output, indent=2))
-        failed_chains = [chain for chain in errors if chain != "prune"]
-        # Tells the workflow's retry job which chains to collect again.
-        if os.environ.get("GITHUB_OUTPUT"):
-            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
-                handle.write(f"failed_chains={','.join(failed_chains)}\n")
-        return 1 if failed_chains else 0
+        return run_all_chains(args, parser)
     raise AssertionError(f"Unhandled command {args.command}")
+
+
+def run_all_chains(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from .cineplex import run_cineplex_collection
+    from .imax import run_imax_collection
+    from .landmark import run_landmark_collection
+
+    collectors = {
+        "landmark": lambda: run_landmark_collection(
+            database_url=args.database_url,
+            wait_ms=args.wait_ms,
+            max_showings=args.max_showings_per_chain,
+            probe_seats=not args.skip_seat_probe,
+            days_ahead=args.days_ahead,
+            probe_days=args.probe_days,
+        ),
+        "cineplex": lambda: run_cineplex_collection(
+            database_url=args.database_url,
+            max_showings=args.max_showings_per_chain,
+            probe_seats=not args.skip_seat_probe,
+            probe_days=args.probe_days,
+            days_ahead=args.days_ahead,
+        ),
+        "imax": lambda: run_imax_collection(
+            database_url=args.database_url,
+            max_showings=args.max_showings_per_chain,
+            probe_seats=not args.skip_seat_probe,
+            probe_days=args.probe_days,
+        ),
+    }
+    wanted = [name.strip() for name in args.chains.split(",") if name.strip()]
+    unknown_chains = [name for name in wanted if name not in collectors]
+    if unknown_chains:
+        parser.error(f"unknown chain(s): {', '.join(unknown_chains)}")
+
+    # One chain failing must not stop the other from collecting.
+    output: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    for chain, collect in collectors.items():
+        if wanted and chain not in wanted:
+            continue
+        try:
+            output[chain] = asdict(collect())
+        except Exception as error:
+            errors[chain] = f"{type(error).__name__}: {error}"
+    # A chain that raised is caught above, but one that quietly came back
+    # empty (a parser that no longer matches the site's markup) or had
+    # every probe fail reports status "failed" without raising. Fail the
+    # job for those too, or the breakage only shows as a thinning board.
+    for chain, summary in output.items():
+        calendar_down = summary.get("calendar_unavailable")
+        listing_down = summary.get("listing_unavailable")
+        # With the IMAX listing or every calendar down there was nothing
+        # to collect, so the empty run is the Science Centre's outage,
+        # warned on below.
+        outage_only = listing_down or (
+            calendar_down and summary["discovered"] == 0
+        )
+        if summary["status"] == "failed" and chain not in errors and not outage_only:
+            errors[chain] = (
+                f"status failed: discovered {summary['discovered']}, "
+                f"failed {summary['failed']} of {summary['checked']}"
+            )
+        # A theatre that failed discovery while the rest of its chain
+        # collected (Cineplex discovers each location separately).
+        if summary.get("errors") and chain not in errors:
+            errors[chain] = "; ".join(summary["errors"])
+        if summary.get("key_refreshed"):
+            # Not a failure — the run collected with a fresh key — but
+            # the stored secret is stale. Surfaces as an Actions warning.
+            print(
+                "::warning::Cineplex rejected CINEPLEX_SUBSCRIPTION_KEY; "
+                "this run used a fresh key from cineplex.com. Update the secret.",
+                file=sys.stderr,
+            )
+        if summary.get("probe_blocked"):
+            # Not a failure either: no retry or rerun gets past a bot
+            # challenge, and failing every 15 minutes would bury the
+            # failures that can be fixed. The board keeps counts from
+            # recent unblocked runs and shows no count for the rest.
+            print(
+                "::warning::Atom Tickets is serving a Cloudflare challenge; "
+                "Landmark showtimes were collected without new seat counts.",
+                file=sys.stderr,
+            )
+        if listing_down:
+            print(
+                "::warning::The Science Centre's IMAX ticketing site is not "
+                "responding; IMAX was skipped this run.",
+                file=sys.stderr,
+            )
+        if summary.get("seat_map_unavailable"):
+            # The seats API down while the calendar still works: those
+            # showings got the calendar's remaining count instead.
+            print(
+                "::warning::The IMAX seat-map API is returning server errors; "
+                f"{summary['seat_map_unavailable']} showing(s) used the "
+                "calendar's remaining count instead.",
+                file=sys.stderr,
+            )
+        if calendar_down:
+            # The Science Centre's ticketing server erroring, not a bug
+            # here; the board keeps the showtimes it already has.
+            print(
+                "::warning::The Science Centre's IMAX calendar is returning "
+                f"server errors; skipped {len(calendar_down)} film(s): "
+                f"{', '.join(calendar_down)}.",
+                file=sys.stderr,
+            )
+    # Trim snapshot history for finished showings, keeping each showing's
+    # final seat counts (see prune_seat_snapshots in supabase/schema.sql).
+    # Pruning scans the whole snapshot table, so once an hour is plenty;
+    # a prune failure is reported but doesn't fail the run.
+    if datetime.now(UTC).minute < 15:
+        try:
+            output["pruned_snapshots"] = repository_from_url(
+                args.database_url
+            ).prune_snapshots()
+        except Exception as error:
+            errors["prune"] = f"{type(error).__name__}: {error}"
+    if errors:
+        output["errors"] = errors
+    print(json.dumps(output, indent=2))
+    failed_chains = [chain for chain in errors if chain != "prune"]
+    # Tells the workflow's retry job which chains to collect again.
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write(f"failed_chains={','.join(failed_chains)}\n")
+    return 1 if failed_chains else 0
 
 
 def parse_fixture(path: Path, is_dom: bool = False):

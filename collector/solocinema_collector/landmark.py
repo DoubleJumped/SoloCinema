@@ -2,27 +2,34 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import re
-import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
-from zoneinfo import ZoneInfo
 
 from .atom import (
-    AtomChallengeError,
     ATOM_LANDMARK_REGINA_URL,
+    AtomChallengeError,
     AtomShowing,
     discover_atom_showings,
     probe_atom_checkout_seat_map,
 )
-from .models import Movie, ScrapeRun, SeatParseResult, SeatSnapshot, Showing, Theater
+from .common import (
+    BROWSER_USER_AGENT,
+    REGINA_TZ,
+    as_utc,
+    insert_failed_snapshot,
+    no_count_result,
+    normalize_movie_title,
+    run_status,
+    snapshot_from_result,
+    within_probe_window,
+)
+from .models import Movie, ScrapeRun, SeatParseResult, Showing, Theater
 from .playwright_probe import probe_seat_map
 from .storage import Repository, record_failed_run, repository_from_url
 from .url_guard import is_http_url, require_allowed_url
-
 
 LANDMARK_REGINA_URL = "https://as.landmarkcinemas.com/showtimes/regina"
 LANDMARK_REGINA_EXTERNAL_ID = "landmark-regina"
@@ -40,12 +47,6 @@ PROBE_GRACE = timedelta(hours=3)
 # 2026-12-26 on our own snapshots: a showing under 5 seats was still under 5 in
 # 95% of cases 1-3 hours later and 86% at 3-6 hours, then it drops off.
 BLOCKED_COUNT_MAX_AGE = timedelta(hours=6)
-REGINA_TZ = ZoneInfo("America/Regina")
-LANDMARK_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-)
-
 LANDMARK_REGINA_THEATER = Theater(
     chain="Landmark",
     name="Landmark Cinemas 8 Regina",
@@ -309,7 +310,7 @@ def write_landmark_showings(
                 )
                 # Showings we didn't probe get no snapshot row at all; the
                 # screenings view reads missing snapshots as status "unknown".
-                if probe_seats and _within_probe_window(showing, probe_until, probe_after):
+                if probe_seats and within_probe_window(showing, probe_until, probe_after):
                     # Once Atom has challenged one probe it will challenge the
                     # rest, so stop asking for this run. A showing counted
                     # within BLOCKED_COUNT_MAX_AGE keeps that count (the board
@@ -329,13 +330,13 @@ def write_landmark_showings(
                     if blocked is not None:
                         if showing.source_id in recently_counted:
                             continue
-                        parsed = _unavailable_result(str(blocked))
-                    repository.insert_snapshot(_snapshot_from_result(showing, parsed))
+                        parsed = no_count_result(str(blocked), "unavailable")
+                    repository.insert_snapshot(snapshot_from_result(showing, parsed))
             except Exception as error:
                 failed += 1
-                _insert_failed_snapshot(repository, showing, error)
+                insert_failed_snapshot(repository, showing, error)
 
-        status = _run_status(checked, failed, probed)
+        status = run_status(checked, failed, probed)
         if blocked is not None and status == "success":
             status = "partial"
         repository.finish_run(run_id, status, count_checked=checked, count_failed=failed)
@@ -411,20 +412,6 @@ def discover_landmark_atom_showings_for_dates(dates: list[date]) -> list[Landmar
     return _dedupe_showings(discovered)
 
 
-def normalize_movie_title(title: str) -> str:
-    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
-    return slug or "untitled"
-
-
-def summary_to_json(summary: LandmarkCollectionSummary) -> str:
-    return json.dumps(asdict(summary), indent=2)
-
-
-def showings_to_json(showings: list[LandmarkShowing]) -> str:
-    return json.dumps([_showing_to_dict(showing) for showing in showings], indent=2)
-
-
 def _playwright_page():
     try:
         from playwright.async_api import async_playwright
@@ -439,7 +426,7 @@ def _playwright_page():
             self.playwright = await async_playwright().start()
             self.browser = await self.playwright.chromium.launch()
             self.context = await self.browser.new_context(
-                user_agent=LANDMARK_USER_AGENT,
+                user_agent=BROWSER_USER_AGENT,
                 locale="en-CA",
                 timezone_id="America/Regina",
                 viewport={"width": 1365, "height": 900},
@@ -578,9 +565,9 @@ def _parse_datetime(raw: Any, now: datetime) -> datetime | None:
     if raw is None:
         return None
     if isinstance(raw, datetime):
-        return _as_utc(raw)
+        return as_utc(raw)
     if isinstance(raw, date):
-        return _as_utc(datetime.combine(raw, time.min, REGINA_TZ))
+        return as_utc(datetime.combine(raw, time.min, REGINA_TZ))
     if isinstance(raw, (int, float)):
         value = float(raw)
         if value > 10_000_000_000:
@@ -597,7 +584,7 @@ def _parse_datetime(raw: Any, now: datetime) -> datetime | None:
 
     iso_text = text.replace("Z", "+00:00")
     try:
-        return _as_utc(datetime.fromisoformat(iso_text))
+        return as_utc(datetime.fromisoformat(iso_text))
     except ValueError:
         pass
 
@@ -614,7 +601,7 @@ def _parse_datetime(raw: Any, now: datetime) -> datetime | None:
     )
     for fmt in formats:
         try:
-            return _as_utc(datetime.strptime(text, fmt).replace(tzinfo=REGINA_TZ))
+            return as_utc(datetime.strptime(text, fmt).replace(tzinfo=REGINA_TZ))
         except ValueError:
             continue
 
@@ -648,7 +635,7 @@ def _parse_first_datetime_from_text(text: str, now: datetime) -> datetime | None
     time_only = re.search(r"\b(\d{1,2}:\d{2}\s*[AP]M)\b", text, re.IGNORECASE)
     if time_only:
         local = datetime.combine(now.date(), datetime.strptime(time_only.group(1).upper(), "%I:%M %p").time(), REGINA_TZ)
-        return _as_utc(local)
+        return as_utc(local)
     return None
 
 
@@ -747,60 +734,11 @@ def _source_id(
     return f"landmark-regina-{normalize_movie_title(movie_title)}-{starts_at:%Y%m%d%H%M}-{digest}"
 
 
-def _within_probe_window(
-    showing: LandmarkShowing,
-    probe_until: date | None,
-    probe_after: datetime | None = None,
-) -> bool:
-    if probe_after is not None and _as_utc(showing.starts_at) < probe_after:
-        return False
-    if probe_until is None:
-        return True
-    return _as_utc(showing.starts_at).astimezone(REGINA_TZ).date() <= probe_until
-
-
 def _dedupe_showings(showings: list[LandmarkShowing]) -> list[LandmarkShowing]:
     deduped: dict[str, LandmarkShowing] = {}
     for showing in showings:
         deduped.setdefault(showing.source_id, showing)
     return sorted(deduped.values(), key=lambda item: (item.starts_at, item.movie_title))
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=REGINA_TZ)
-    return value.astimezone(UTC)
-
-
-def _snapshot_from_result(showing: LandmarkShowing, parsed: SeatParseResult) -> SeatSnapshot:
-    return SeatSnapshot(
-        showing_source_id=showing.source_id,
-        inferred_occupied=parsed.inferred_occupied,
-        available_seats=parsed.available_seats,
-        total_sellable_seats=parsed.total_sellable_seats,
-        raw_status=parsed.raw_status,
-        confidence=parsed.confidence,
-        error_message=parsed.error_message,
-    )
-
-
-def _insert_failed_snapshot(
-    repository: Repository, showing: LandmarkShowing, error: Exception
-) -> None:
-    try:
-        repository.insert_snapshot(
-            SeatSnapshot(
-                showing_source_id=showing.source_id,
-                inferred_occupied=None,
-                available_seats=None,
-                total_sellable_seats=None,
-                raw_status="failed",
-                confidence="low",
-                error_message=str(error),
-            )
-        )
-    except Exception:
-        return
 
 
 def _probe_showing_seats(showing: LandmarkShowing) -> SeatParseResult:
@@ -821,44 +759,3 @@ def landmark_showing_from_atom(showing: AtomShowing) -> LandmarkShowing:
         auditorium=showing.auditorium,
         seat_map_url=showing.seat_map_url,
     )
-
-
-def _unknown_result(message: str) -> SeatParseResult:
-    return SeatParseResult(
-        inferred_occupied=None,
-        available_seats=None,
-        total_sellable_seats=None,
-        raw_status="unknown",
-        confidence="low",
-        error_message=message,
-    )
-
-
-def _unavailable_result(message: str) -> SeatParseResult:
-    return SeatParseResult(
-        inferred_occupied=None,
-        available_seats=None,
-        total_sellable_seats=None,
-        raw_status="unavailable",
-        confidence="low",
-        error_message=message,
-    )
-
-
-def _run_status(checked: int, failed: int, probed: int = 0) -> str:
-    if checked == 0:
-        return "failed"
-    if failed == 0:
-        return "success"
-    # Showings outside the probe window count as checked without ever being
-    # probed, so "fewer failures than showings" alone would call a run where
-    # every seat probe failed merely partial.
-    if failed < checked and not (probed and failed >= probed):
-        return "partial"
-    return "failed"
-
-
-def _showing_to_dict(showing: LandmarkShowing) -> dict[str, Any]:
-    data = asdict(showing)
-    data["starts_at"] = showing.starts_at.isoformat()
-    return data

@@ -3,34 +3,36 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
+from .cineplex_key import refreshed_key
+from .common import (
+    BROWSER_USER_AGENT,
+    REGINA_TZ,
+    as_utc,
+    insert_failed_snapshot,
+    normalize_movie_title,
+    run_status,
+    snapshot_from_result,
+    within_probe_window,
+)
 from .http_retry import (
     DISCOVERY_RETRY_DELAYS_SECONDS,
     RETRY_DELAYS_SECONDS,
     RetryBudget,
     open_with_retry,
 )
-from .cineplex_key import refreshed_key
-from .landmark import normalize_movie_title
-from .models import Movie, ScrapeRun, SeatParseResult, SeatSnapshot, Showing, Theater
+from .models import Movie, ScrapeRun, SeatParseResult, Showing, Theater
 from .storage import Repository, record_failed_run, repository_from_url
 from .url_guard import require_allowed_url
 
-
 CINEPLEX_API_BASE = "https://apis.cineplex.com/prod"
 CINEPLEX_SUBSCRIPTION_KEY = os.environ.get("CINEPLEX_SUBSCRIPTION_KEY")
-CINEPLEX_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-)
-REGINA_TZ = ZoneInfo("America/Regina")
 # Seat sales for regular showings barely move more than a couple of days out
 # (see docs/imax-research.md's probe-window analysis), so only open seat maps
 # for showings starting within this many Regina calendar days.
@@ -390,16 +392,16 @@ def write_cineplex_showings(
                 if (
                     probe_seats
                     and _can_probe_seats(showing)
-                    and _within_probe_window(showing, probe_until, probe_after)
+                    and within_probe_window(showing, probe_until, probe_after)
                 ):
                     probed += 1
                     parsed = probe_cineplex_seat_map(showing, subscription_key=subscription_key)
-                    repository.insert_snapshot(_snapshot_from_result(showing, parsed))
+                    repository.insert_snapshot(snapshot_from_result(showing, parsed))
             except Exception as error:
                 failed += 1
-                _insert_failed_snapshot(repository, showing, error)
+                insert_failed_snapshot(repository, showing, error)
 
-        status = _run_status(checked, failed, probed)
+        status = run_status(checked, failed, probed)
         repository.finish_run(run_id, status, count_checked=checked, count_failed=failed)
         return CineplexCollectionSummary(
             discovered=len(showings),
@@ -424,14 +426,6 @@ def theater_for_location(location_id: str) -> Theater:
         external_id=f"cineplex-{location_id}",
         ticketing_url="https://www.cineplex.com",
     )
-
-
-def summary_to_json(summary: CineplexCollectionSummary) -> str:
-    return json.dumps(asdict(summary), indent=2)
-
-
-def showings_to_json(showings: list[CineplexShowing]) -> str:
-    return json.dumps([_showing_to_dict(showing) for showing in showings], indent=2)
 
 
 def _walk_showtimes(
@@ -536,7 +530,7 @@ def _parse_datetime(raw: Any, now: datetime) -> datetime | None:
     except ValueError:
         parsed = None
     if parsed:
-        return _as_utc(parsed)
+        return as_utc(parsed)
 
     formats = (
         "%Y-%m-%d %H:%M:%S",
@@ -549,7 +543,7 @@ def _parse_datetime(raw: Any, now: datetime) -> datetime | None:
     )
     for fmt in formats:
         try:
-            return _as_utc(datetime.strptime(text, fmt).replace(tzinfo=REGINA_TZ))
+            return as_utc(datetime.strptime(text, fmt).replace(tzinfo=REGINA_TZ))
         except ValueError:
             continue
 
@@ -560,7 +554,7 @@ def _parse_datetime(raw: Any, now: datetime) -> datetime | None:
             datetime.strptime(time_only.group(1).upper(), "%I:%M %p").time(),
             REGINA_TZ,
         )
-        return _as_utc(local)
+        return as_utc(local)
     return None
 
 
@@ -666,79 +660,12 @@ def _theaters_for_showings(showings: list[CineplexShowing]) -> list[Theater]:
     return list(by_external_id.values())
 
 
-def _snapshot_from_result(showing: CineplexShowing, parsed: SeatParseResult) -> SeatSnapshot:
-    return SeatSnapshot(
-        showing_source_id=showing.source_id,
-        inferred_occupied=parsed.inferred_occupied,
-        available_seats=parsed.available_seats,
-        total_sellable_seats=parsed.total_sellable_seats,
-        raw_status=parsed.raw_status,
-        confidence=parsed.confidence,
-        error_message=parsed.error_message,
-    )
-
-
-def _insert_failed_snapshot(
-    repository: Repository, showing: CineplexShowing, error: Exception
-) -> None:
-    try:
-        repository.insert_snapshot(
-            SeatSnapshot(
-                showing_source_id=showing.source_id,
-                inferred_occupied=None,
-                available_seats=None,
-                total_sellable_seats=None,
-                raw_status="failed",
-                confidence="low",
-                error_message=str(error),
-            )
-        )
-    except Exception:
-        return
-
-
-def _unknown_result(message: str) -> SeatParseResult:
-    return SeatParseResult(
-        inferred_occupied=None,
-        available_seats=None,
-        total_sellable_seats=None,
-        raw_status="unknown",
-        confidence="low",
-        error_message=message,
-    )
-
-
-def _within_probe_window(
-    showing: CineplexShowing,
-    probe_until: date | None,
-    probe_after: datetime | None = None,
-) -> bool:
-    if probe_after is not None and showing.starts_at < probe_after:
-        return False
-    if probe_until is None:
-        return True
-    return showing.starts_at.astimezone(REGINA_TZ).date() <= probe_until
-
-
 def _can_probe_seats(showing: CineplexShowing) -> bool:
     if showing.is_online_ticketing_enabled is False:
         return False
     if showing.is_reserved_seating is False:
         return False
     return True
-
-
-def _run_status(checked: int, failed: int, probed: int = 0) -> str:
-    if checked == 0:
-        return "failed"
-    if failed == 0:
-        return "success"
-    # Showings outside the probe window count as checked without ever being
-    # probed, so "fewer failures than showings" alone would call a run where
-    # every seat probe failed merely partial.
-    if failed < checked and not (probed and failed >= probed):
-        return "partial"
-    return "failed"
 
 
 def _open_json(
@@ -754,7 +681,7 @@ def _open_json(
         headers={
             "Accept": "application/json",
             "Ocp-Apim-Subscription-Key": subscription_key,
-            "User-Agent": CINEPLEX_USER_AGENT,
+            "User-Agent": BROWSER_USER_AGENT,
         },
     )
 
@@ -844,15 +771,3 @@ def _tokenize(value: Any) -> set[str]:
 
 def _norm_key(key: str) -> str:
     return re.sub(r"[^a-z0-9_]", "", key.replace("-", "_").lower())
-
-
-def _as_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=REGINA_TZ)
-    return value.astimezone(UTC)
-
-
-def _showing_to_dict(showing: CineplexShowing) -> dict[str, Any]:
-    data = asdict(showing)
-    data["starts_at"] = showing.starts_at.isoformat()
-    return data

@@ -6,7 +6,6 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
-
 SeatStatus = Literal["available", "unknown", "failed", "unavailable"]
 Confidence = Literal["high", "medium", "low"]
 Chain = Literal["Landmark", "Cineplex", "Other"]

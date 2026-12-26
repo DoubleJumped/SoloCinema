@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 import time
-from http.client import HTTPException
 from collections.abc import Callable
+from http.client import HTTPException
 from typing import TypeVar
 from urllib.error import HTTPError, URLError
 

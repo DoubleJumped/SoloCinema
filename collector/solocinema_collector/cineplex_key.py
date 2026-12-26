@@ -21,8 +21,8 @@ from collections.abc import Callable
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from .common import BROWSER_USER_AGENT
 from .url_guard import require_allowed_url
-
 
 CINEPLEX_HOME_URL = "https://www.cineplex.com/"
 # Any cheap authenticated endpoint works as a probe; Southland showtimes is the
@@ -31,11 +31,6 @@ KEY_PROBE_URL = (
     "https://apis.cineplex.com/prod/cpx/theatrical/api/v1/showtimes"
     "?language=en&locationId=4108"
 )
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-)
-
 _CHUNK_URL = re.compile(
     r'src="(https://www\.cineplex\.com/next-static-files/_next/static/chunks/[^"]+\.js)"'
 )
@@ -50,7 +45,7 @@ Fetcher = Callable[[str], str]
 
 def _fetch_text(url: str) -> str:
     require_allowed_url(url)
-    request = Request(url, headers={"User-Agent": USER_AGENT})
+    request = Request(url, headers={"User-Agent": BROWSER_USER_AGENT})
     with urlopen(request, timeout=30) as response:
         charset = response.headers.get_content_charset() or "utf-8"
         return response.read().decode(charset, errors="replace")
@@ -91,7 +86,7 @@ def validate_key(key: str, probe_url: str = KEY_PROBE_URL) -> bool:
         headers={
             "Accept": "application/json",
             "Ocp-Apim-Subscription-Key": key,
-            "User-Agent": USER_AGENT,
+            "User-Agent": BROWSER_USER_AGENT,
         },
     )
     try:

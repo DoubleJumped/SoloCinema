@@ -106,6 +106,7 @@ class RunAllTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(output["errors"], {"cineplex": "Normanview: HTTPError: 503"})
         self.assertEqual(output["cineplex"]["discovered"], 10)
+
     def test_blocked_seat_probes_warn_without_failing(self) -> None:
         blocked = lambda **_: _summary("partial", probe_blocked=True)
         stderr = io.StringIO()

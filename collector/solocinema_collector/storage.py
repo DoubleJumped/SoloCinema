@@ -8,13 +8,13 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Iterator, Protocol
+from typing import Any, Protocol
 
 from .models import Movie, ScrapeRun, SeatSnapshot, Showing, Theater
-
 
 SCHEMA = """
 create table if not exists theaters (
@@ -299,17 +299,14 @@ class SQLiteRepository:
                     from showings s
                     join movies m on m.id = s.movie_id
                     join theaters t on t.id = s.theater_id
-                    left join (
-                      select ss.*
-                      from seat_snapshots ss
-                      join (
-                        select showing_id, max(checked_at) as checked_at
-                        from seat_snapshots
-                        group by showing_id
-                      ) newest
-                        on newest.showing_id = ss.showing_id
-                       and newest.checked_at = ss.checked_at
-                    ) latest on latest.showing_id = s.id
+                    -- Same pick as the solocinema_screenings view: newest
+                    -- non-failed snapshot, so one bad probe keeps the count.
+                    left join seat_snapshots latest on latest.id = (
+                      select ss.id from seat_snapshots ss
+                      where ss.showing_id = s.id
+                      order by (ss.raw_status = 'failed'), datetime(ss.checked_at) desc, ss.id desc
+                      limit 1
+                    )
                     order by s.starts_at asc
                     """
                 )

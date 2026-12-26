@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from urllib.parse import urlsplit
 
-
 # Registrable domains this collector is allowed to fetch from. Scraped URLs are
 # checked against this allowlist before any network request so a hostile payload
 # cannot redirect a fetch at an arbitrary host or a file:// path.

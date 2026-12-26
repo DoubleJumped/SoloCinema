@@ -7,8 +7,7 @@ from email.message import Message
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from collector.solocinema_collector import atom
-from collector.solocinema_collector import http_retry
+from collector.solocinema_collector import atom, http_retry
 from collector.solocinema_collector.atom import AtomTheaterParser
 
 

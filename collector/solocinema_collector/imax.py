@@ -19,16 +19,23 @@ auditorium's known capacity, at reduced confidence.
 from __future__ import annotations
 
 import html as html_module
-import json
 import os
 import re
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
+from .common import (
+    BROWSER_USER_AGENT,
+    REGINA_TZ,
+    insert_failed_snapshot,
+    no_count_result,
+    normalize_movie_title,
+    run_status,
+    snapshot_from_result,
+)
 from .http_retry import (
     DISCOVERY_RETRY_DELAYS_SECONDS,
     RETRY_DELAYS_SECONDS,
@@ -36,11 +43,9 @@ from .http_retry import (
     RetryBudget,
     open_with_retry,
 )
-from .landmark import normalize_movie_title
-from .models import Movie, ScrapeRun, SeatParseResult, SeatSnapshot, Showing, Theater
+from .models import Movie, ScrapeRun, SeatParseResult, Showing, Theater
 from .storage import Repository, record_failed_run, repository_from_url
 from .url_guard import require_allowed_url
-
 
 IMAX_TICKETS_BASE = "https://tickets.sasksciencecentre.com"
 IMAX_SEATS_API_BASE = "https://seats-api.ticketclick.com"
@@ -60,12 +65,6 @@ IMAX_RETRY_BUDGET = RetryBudget()
 # The seats API answers with one of these when the org key it was handed has
 # been rotated; that's the cue to re-read the current key, not to give up.
 KEY_REJECTED_STATUSES = frozenset({401, 403})
-IMAX_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-)
-REGINA_TZ = ZoneInfo("America/Regina")
-
 KRAMER_THEATER = Theater(
     chain="Other",
     name="Kramer IMAX Theatre",
@@ -295,7 +294,7 @@ def result_from_remaining(remaining: int | None) -> SeatParseResult:
     """Occupancy inferred from the calendar's remaining count alone (used for
     general-admission showings and showings outside the seat-probe window)."""
     if remaining is None:
-        return _unknown_result("IMAX calendar listed no remaining count")
+        return no_count_result("IMAX calendar listed no remaining count")
     occupied = max(0, KRAMER_AUDITORIUM_CAPACITY - remaining)
     return SeatParseResult(
         inferred_occupied=occupied,
@@ -434,12 +433,12 @@ def write_imax_showings(
                 elif not probe_seats:
                     parsed = result_from_remaining(showing.remaining)
                 if parsed is not None:
-                    repository.insert_snapshot(_snapshot_from_result(showing, parsed))
+                    repository.insert_snapshot(snapshot_from_result(showing, parsed))
             except Exception as error:
                 failed += 1
-                _insert_failed_snapshot(repository, showing, error)
+                insert_failed_snapshot(repository, showing, error)
 
-        status = _run_status(checked, failed, probed)
+        status = run_status(checked, failed, probed)
         repository.finish_run(run_id, status, count_checked=checked, count_failed=failed)
         return ImaxCollectionSummary(
             discovered=len(showings),
@@ -454,14 +453,6 @@ def write_imax_showings(
         raise
 
 
-def summary_to_json(summary: ImaxCollectionSummary) -> str:
-    return json.dumps(asdict(summary), indent=2)
-
-
-def showings_to_json(showings: list[ImaxShowing]) -> str:
-    return json.dumps([_showing_to_dict(showing) for showing in showings], indent=2)
-
-
 def _within_probe_window(showing: ImaxShowing, now: datetime, probe_days: int) -> bool:
     delta = showing.starts_at - now
     return delta.total_seconds() >= -3 * 3600 and delta.days < probe_days
@@ -474,48 +465,6 @@ def _parse_schedule_date(raw: str) -> datetime | None:
     except ValueError:
         return None
     return local.astimezone(UTC)
-
-
-def _snapshot_from_result(showing: ImaxShowing, parsed: SeatParseResult) -> SeatSnapshot:
-    return SeatSnapshot(
-        showing_source_id=showing.source_id,
-        inferred_occupied=parsed.inferred_occupied,
-        available_seats=parsed.available_seats,
-        total_sellable_seats=parsed.total_sellable_seats,
-        raw_status=parsed.raw_status,
-        confidence=parsed.confidence,
-        error_message=parsed.error_message,
-    )
-
-
-def _insert_failed_snapshot(
-    repository: Repository, showing: ImaxShowing, error: Exception
-) -> None:
-    try:
-        repository.insert_snapshot(
-            SeatSnapshot(
-                showing_source_id=showing.source_id,
-                inferred_occupied=None,
-                available_seats=None,
-                total_sellable_seats=None,
-                raw_status="failed",
-                confidence="low",
-                error_message=str(error),
-            )
-        )
-    except Exception:
-        return
-
-
-def _unknown_result(message: str) -> SeatParseResult:
-    return SeatParseResult(
-        inferred_occupied=None,
-        available_seats=None,
-        total_sellable_seats=None,
-        raw_status="unknown",
-        confidence="low",
-        error_message=message,
-    )
 
 
 # Sentinel from _probe_or_none_on_outage: the seats API is down, as opposed to
@@ -541,22 +490,9 @@ def _probe_or_none_on_outage(schedule_id: str, api_key: str) -> Any:
         raise
 
 
-def _run_status(checked: int, failed: int, probed: int = 0) -> str:
-    if checked == 0:
-        return "failed"
-    if failed == 0:
-        return "success"
-    # Showings outside the probe window count as checked without ever being
-    # probed, so "fewer failures than showings" alone would call a run where
-    # every seat probe failed merely partial.
-    if failed < checked and not (probed and failed >= probed):
-        return "partial"
-    return "failed"
-
-
 def _open_text(url: str, delays: tuple[float, ...] = RETRY_DELAYS_SECONDS) -> str:
     require_allowed_url(url)
-    request = Request(url, headers={"User-Agent": IMAX_USER_AGENT})
+    request = Request(url, headers={"User-Agent": BROWSER_USER_AGENT})
 
     def perform() -> str:
         with urlopen(request, timeout=30) as response:
@@ -568,9 +504,3 @@ def _open_text(url: str, delays: tuple[float, ...] = RETRY_DELAYS_SECONDS) -> st
 
 def _unescape(text: str) -> str:
     return html_module.unescape(text).strip()
-
-
-def _showing_to_dict(showing: ImaxShowing) -> dict[str, Any]:
-    data = asdict(showing)
-    data["starts_at"] = showing.starts_at.isoformat()
-    return data

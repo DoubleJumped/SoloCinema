@@ -195,9 +195,9 @@ class LandmarkCollectorTests(unittest.TestCase):
 
         def fake_probe(showing: LandmarkShowing):
             probed.append(showing.source_id)
-            from collector.solocinema_collector.landmark import _unknown_result
+            from collector.solocinema_collector.common import no_count_result
 
-            return _unknown_result("probed")
+            return no_count_result("probed")
 
         with tempfile.TemporaryDirectory() as directory:
             database_url = f"sqlite:///{Path(directory) / 'solocinema.sqlite'}"

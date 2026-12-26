@@ -12,19 +12,18 @@ from urllib.error import HTTPError, URLError
 from collector.solocinema_collector import http_retry
 from collector.solocinema_collector import imax as imax_module
 from collector.solocinema_collector.imax import (
+    _API_KEY,
+    KRAMER_AUDITORIUM_CAPACITY,
     ImaxItem,
     ImaxShowing,
-    KRAMER_AUDITORIUM_CAPACITY,
     parse_imax_calendar,
     parse_imax_items,
     parse_imax_seat_svg,
     result_from_remaining,
     write_imax_showings,
-    _API_KEY,
 )
 from collector.solocinema_collector.storage import SQLiteRepository
 from collector.solocinema_collector.url_guard import require_allowed_url
-
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

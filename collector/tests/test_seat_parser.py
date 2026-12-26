@@ -10,7 +10,6 @@ from collector.solocinema_collector.seat_parser import (
     parse_structured_seats,
 )
 
-
 FIXTURE_DIR = Path(__file__).parents[1] / "fixtures"
 
 

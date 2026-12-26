@@ -241,9 +241,9 @@ class CineplexCollectorTests(unittest.TestCase):
 
         def fake_probe(showing: CineplexShowing, subscription_key=None):
             probed.append(showing.source_id)
-            from collector.solocinema_collector.cineplex import _unknown_result
+            from collector.solocinema_collector.common import no_count_result
 
-            return _unknown_result("probed")
+            return no_count_result("probed")
 
         with tempfile.TemporaryDirectory() as directory:
             database_url = f"sqlite:///{Path(directory) / 'solocinema.sqlite'}"
@@ -292,9 +292,9 @@ class CineplexCollectorTests(unittest.TestCase):
 
         def fake_probe(showing: CineplexShowing, subscription_key=None):
             probed.append(showing.source_id)
-            from collector.solocinema_collector.cineplex import _unknown_result
+            from collector.solocinema_collector.common import no_count_result
 
-            return _unknown_result("probed")
+            return no_count_result("probed")
 
         with tempfile.TemporaryDirectory() as directory:
             database_url = f"sqlite:///{Path(directory) / 'solocinema.sqlite'}"

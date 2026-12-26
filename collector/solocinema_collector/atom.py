@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import html
 import hashlib
+import html
 import json
 import os
 import re
@@ -14,23 +14,20 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urljoin
 from urllib.request import HTTPCookieProcessor, Request, build_opener
-from zoneinfo import ZoneInfo
 
+from .common import (
+    BROWSER_USER_AGENT,
+    REGINA_TZ,
+)
 from .http_retry import RetryBudget, open_with_retry
 from .models import SeatParseResult
 from .seat_parser import parse_atom_seat_map_fragments
 from .url_guard import require_allowed_url
 
-
 ATOM_LANDMARK_REGINA_URL = "https://www.atomtickets.com/theaters/landmark-cinemas-regina/49885"
 ATOM_CINEPLEX_SOUTHLAND_URL = (
     "https://www.atomtickets.com/theaters/cineplex-odeon-southland-mall-cinemas/6446"
 )
-ATOM_USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-)
-REGINA_TZ = ZoneInfo("America/Regina")
 
 
 class AtomChallengeError(RuntimeError):
@@ -72,14 +69,6 @@ def discover_atom_showings(
     )
     parser.feed(text)
     return parser.showings
-
-
-def discover_cineplex_southland_atom_showings() -> list[AtomShowing]:
-    return discover_atom_showings(
-        ATOM_CINEPLEX_SOUTHLAND_URL,
-        source_prefix="cineplex-southland",
-        include_unticketed=True,
-    )
 
 
 def probe_atom_checkout_seat_map(checkout_url: str) -> SeatParseResult:
@@ -141,7 +130,7 @@ def _throttle() -> None:
 
 def _open_text(url: str, opener: Any | None = None, headers: dict[str, str] | None = None) -> str:
     require_allowed_url(url)
-    request = Request(url, headers={"User-Agent": ATOM_USER_AGENT, **(headers or {})})
+    request = Request(url, headers={"User-Agent": BROWSER_USER_AGENT, **(headers or {})})
     opener = opener or _opener()
 
     def perform() -> str:
